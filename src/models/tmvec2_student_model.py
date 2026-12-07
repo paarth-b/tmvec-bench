@@ -3,6 +3,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.nn.utils.rnn import pad_sequence
 
 # Amino acid vocabulary
 AMINO_ACIDS = 'ACDEFGHIKLMNPQRSTVWYXUBZ'
@@ -75,3 +76,31 @@ class StudentModel(nn.Module):
             cosine_sim = F.cosine_similarity(repr_a, repr_b, dim=1)
             return repr_a, repr_b, cosine_sim
         return repr_a
+
+def load_encoder(
+    checkpoint_path="./tmvec2s_weights/tmvec2_student.pt",
+    batch_size=128,
+    device=None,
+):
+    """Load TM-Vec 2s checkpoint and return an `encode_seqs(seqs) -> Tensor (N, 512)` function."""
+    device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    checkpoint = torch.load(checkpoint_path, weights_only=False, map_location="cpu")
+    state_dict = checkpoint.get("model_state_dict", checkpoint.get("state_dict", checkpoint))
+
+    model = StudentModel()
+    model.load_state_dict(state_dict, strict=True)
+    model.to(device).eval()
+
+    @torch.no_grad()
+    def encode_seqs(seqs):
+        embs = []
+        for i in range(0, len(seqs), batch_size):
+            batch = pad_sequence(
+                [encode_sequence(s) for s in seqs[i:i + batch_size]],
+                batch_first=True,
+                padding_value=PAD_TOKEN,
+            ).to(device)
+            embs.append(model.seq_encoder(batch).cpu())
+        return torch.cat(embs, dim=0)
+
+    return encode_seqs
